@@ -41,6 +41,10 @@ def main() -> None:
                  "board_build.partitions = custom_8Mb.csv")
     replace_once(board_ini, "-DSPI_SS_PIN=11 ; Just so it's not empty.",
                  "-DSPI_SS_PIN=47 ; Keep the generic SPI SS off the navigation button.")
+    # FP is a Bruce font-size macro, but defining it on the compiler command
+    # line leaks it into every dependency and breaks FastLED's fixed-point FP type.
+    replace_once(board_ini, "-DFP=1 ; Text size",
+                 "; FP is defined by Bruce after dependency headers are parsed.")
 
     # GPIO 9/11/12/13/14 are the documented five-button layout.
     (source / "boards/esp32-s3-st7735/interface.cpp").write_text(
