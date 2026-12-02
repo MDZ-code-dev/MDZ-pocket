@@ -4,6 +4,16 @@ A custom build of [Bruce firmware](https://github.com/BruceDevices/firmware) ada
 
 This repository brings the firmware source, board configuration, wiring references, and hardware photos together so the software and physical build can be understood in one place.
 
+## MDZ Pocket build
+
+The firmware source is recovered from the original [ESP32-S3 Bruce ST7735 project](https://github.com/viniciushnf/ESP32-S3-Bruce-ST7735-1.8) and pinned as a Git submodule at `bruce-firmware/upstream`. `bruce-firmware/mdz/` contains the MDZ Pocket overlay: an 8 MB flash partition selection, five-button navigation, an MDZ radar-sweep startup, and a native C++ SkyScan menu that does not depend on Bruce's JavaScript interpreter.
+
+The current button mapping is active-low: UP GPIO 9, SELECT GPIO 11, LEFT GPIO 12, RIGHT GPIO 13, DOWN GPIO 14. The PN532 continues to use Bruce's RFID implementation. CC1101 and IR features remain available for later module installation.
+
+SkyScan reads the public Airplanes.live aircraft feed over Wi-Fi. Its default center is Gatineau (45.4765, -75.7013) with a 40 nautical-mile radius; edit the constants in `bruce-firmware/mdz/mdz_skyscan.cpp` to change the search area.
+
+GitHub Actions compiles the firmware online and publishes one merged flashable `.bin` in the run's **Artifacts** section. The existing `bruce-firmware/Bruce-esp32-s3-st7735.bin` remains the known-working backup.
+
 ## Contents
 
 - [Project overview](#project-overview)
