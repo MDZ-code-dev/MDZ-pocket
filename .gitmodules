@@ -1,0 +1,3 @@
+[submodule "bruce-firmware/upstream"]
+	path = bruce-firmware/upstream
+	url = https://github.com/viniciushnf/ESP32-S3-Bruce-ST7735-1.8.git
