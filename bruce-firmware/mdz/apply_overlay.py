@@ -41,6 +41,13 @@ def main() -> None:
                  "board_build.partitions = custom_8Mb.csv")
     replace_once(board_ini, "-DSPI_SS_PIN=11 ; Just so it's not empty.",
                  "-DSPI_SS_PIN=47 ; Keep the generic SPI SS off the navigation button.")
+    # Physical display passed the standalone ST7735 Black Tab full-screen test.
+    replace_once(board_ini, "-DST7735_GREENTAB3", "-DST7735_BLACKTAB")
+    # Use a conservative SPI clock for the long prototype jumper wires.
+    replace_once(board_ini, "-DSPI_FREQUENCY=27000000 ; Original",
+                 "-DSPI_FREQUENCY=1000000 ; MDZ prototype display wiring")
+    replace_once(board_ini, "-DSPI_READ_FREQUENCY=16000000",
+                 "-DSPI_READ_FREQUENCY=1000000")
     # FP is a Bruce font-size macro, but defining it on the compiler command
     # line leaks it into every dependency and breaks FastLED's fixed-point FP type.
     replace_once(board_ini, "-DFP=1 ; Text size",
