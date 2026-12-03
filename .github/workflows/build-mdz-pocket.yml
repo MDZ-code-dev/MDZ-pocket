@@ -34,25 +34,29 @@ jobs:
           #include <Arduino.h>
           #include <SPI.h>
           #include <Adafruit_ST7735.h>
-          // Match the installed MDZ Pocket pin mapping.
+          // Software SPI with explicit ESP32 pins; test alternative panel initialization modes.
           Adafruit_ST7735 tft(16, 7, 6, 5, 15);
           void setup() {
             Serial.begin(115200);
             pinMode(4, OUTPUT);
             digitalWrite(4, HIGH);
-            delay(200);
-            tft.initR(INITR_GREENTAB);
-            tft.setSPISpeed(1000000);
-            tft.setRotation(1);
-            Serial.println("MDZ ST7735 color diagnostic ready");
+            delay(300);
           }
           void loop() {
+            const uint8_t modes[] = {INITR_GREENTAB, INITR_REDTAB, INITR_BLACKTAB};
+            const char* modeNames[] = {"GREEN TAB", "RED TAB", "BLACK TAB"};
             const uint16_t colors[] = {ST77XX_RED, ST77XX_GREEN, ST77XX_BLUE, ST77XX_BLACK};
             const char* names[] = {"RED", "GREEN", "BLUE", "BLACK"};
-            for (int i=0; i<4; ++i) {
-              Serial.println(names[i]);
-              tft.fillScreen(colors[i]);
-              delay(2000);
+            for (int m=0; m<3; ++m) {
+              Serial.println(modeNames[m]);
+              tft.initR(modes[m]);
+              tft.setSPISpeed(100000);
+              tft.setRotation(1);
+              for (int i=0; i<4; ++i) {
+                Serial.println(names[i]);
+                tft.fillScreen(colors[i]);
+                delay(2000);
+              }
             }
           }
           EOF
@@ -64,10 +68,10 @@ jobs:
           mkdir -p dist
           B=diagnostic/.pio/build/screen
           BOOT="$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"
-          python -m esptool --chip esp32s3 merge_bin --flash_mode dio --flash_size 8MB -o dist/MDZ-Display-Test.bin 0x0 "$B/bootloader.bin" 0x8000 "$B/partitions.bin" 0xe000 "$BOOT" 0x10000 "$B/firmware.bin"
-          sha256sum dist/MDZ-Display-Test.bin
+          python -m esptool --chip esp32s3 merge_bin --flash_mode dio --flash_size 8MB -o dist/MDZ-Display-Test-V2.bin 0x0 "$B/bootloader.bin" 0x8000 "$B/partitions.bin" 0xe000 "$BOOT" 0x10000 "$B/firmware.bin"
+          sha256sum dist/MDZ-Display-Test-V2.bin
       - uses: actions/upload-artifact@v4
         with:
-          name: MDZ-Display-Test
-          path: dist/MDZ-Display-Test.bin
+          name: MDZ-Display-Test-V2
+          path: dist/MDZ-Display-Test-V2.bin
           if-no-files-found: error
