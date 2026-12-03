@@ -1,64 +1,73 @@
-name: Build MDZ Pocket firmware
-
+name: MDZ display diagnostic
 on:
   push:
-  pull_request:
+    branches: [display-diagnostics]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
-  build:
-    name: ESP32-S3 N8R8 / ST7735
+  diagnostic:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
-      - name: Check out MDZ Pocket and pinned Bruce source
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
-      - name: Install PlatformIO
-        run: python -m pip install --upgrade platformio==6.1.18
-
-      - name: Verify source and preserve the existing backup
+      - name: Install build tools
+        run: python -m pip install platformio==6.1.18 esptool==4.8.1
+      - name: Create standalone screen test
+        shell: bash
+        run: |
+          mkdir -p diagnostic/src
+          cat > diagnostic/platformio.ini <<'EOF'
+          [env:screen]
+          platform = espressif32@6.10.0
+          board = esp32-s3-devkitc-1
+          framework = arduino
+          board_upload.flash_size = 8MB
+          board_build.flash_mode = dio
+          monitor_speed = 115200
+          lib_deps =
+            adafruit/Adafruit ST7735 and ST7789 Library@1.11.0
+          EOF
+          cat > diagnostic/src/main.cpp <<'EOF'
+          #include <Arduino.h>
+          #include <SPI.h>
+          #include <Adafruit_ST7735.h>
+          // Match the installed MDZ Pocket pin mapping.
+          Adafruit_ST7735 tft(16, 7, 6, 5, 15);
+          void setup() {
+            Serial.begin(115200);
+            pinMode(4, OUTPUT);
+            digitalWrite(4, HIGH);
+            delay(200);
+            tft.initR(INITR_GREENTAB);
+            tft.setSPISpeed(1000000);
+            tft.setRotation(1);
+            Serial.println("MDZ ST7735 color diagnostic ready");
+          }
+          void loop() {
+            const uint16_t colors[] = {ST77XX_RED, ST77XX_GREEN, ST77XX_BLUE, ST77XX_BLACK};
+            const char* names[] = {"RED", "GREEN", "BLUE", "BLACK"};
+            for (int i=0; i<4; ++i) {
+              Serial.println(names[i]);
+              tft.fillScreen(colors[i]);
+              delay(2000);
+            }
+          }
+          EOF
+          python -m platformio run -d diagnostic
+      - name: Merge temporary firmware
         shell: bash
         run: |
           set -euo pipefail
-          test -s bruce-firmware/Bruce-esp32-s3-st7735.bin
-          test -s bruce-firmware/upstream/bruce-firmware/LICENSE
-          git -C bruce-firmware/upstream rev-parse HEAD
-          git -C bruce-firmware/upstream status --short
-
-      - name: Apply MDZ Pocket overlay
-        run: >-
-          python bruce-firmware/mdz/apply_overlay.py
-          --source bruce-firmware/upstream/bruce-firmware
-          --overlay bruce-firmware/mdz
-
-      - name: Build one merged flash image
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m platformio run -d bruce-firmware/upstream/bruce-firmware -e esp32-s3-st7735
           mkdir -p dist
-          cp bruce-firmware/upstream/bruce-firmware/Bruce-esp32-s3-st7735.bin dist/MDZ-Pocket-ESP32-S3-N8R8-ST7735.bin
-          test -s dist/MDZ-Pocket-ESP32-S3-N8R8-ST7735.bin
-          size=$(stat -c '%s' dist/MDZ-Pocket-ESP32-S3-N8R8-ST7735.bin)
-          test "$size" -le 8388608
-          sha256sum dist/MDZ-Pocket-ESP32-S3-N8R8-ST7735.bin
-          echo "Merged image size: $size bytes (8 MB flash limit: 8388608 bytes)"
-
-      - name: Upload the flashable image
-        uses: actions/upload-artifact@v4
+          B=diagnostic/.pio/build/screen
+          BOOT="$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"
+          python -m esptool --chip esp32s3 merge_bin --flash_mode dio --flash_size 8MB -o dist/MDZ-Display-Test.bin 0x0 "$B/bootloader.bin" 0x8000 "$B/partitions.bin" 0xe000 "$BOOT" 0x10000 "$B/firmware.bin"
+          sha256sum dist/MDZ-Display-Test.bin
+      - uses: actions/upload-artifact@v4
         with:
-          name: MDZ-Pocket-ESP32-S3-N8R8-ST7735
-          path: dist/MDZ-Pocket-ESP32-S3-N8R8-ST7735.bin
+          name: MDZ-Display-Test
+          path: dist/MDZ-Display-Test.bin
           if-no-files-found: error
-          compression-level: 0
