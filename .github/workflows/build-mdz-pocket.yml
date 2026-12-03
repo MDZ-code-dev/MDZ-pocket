@@ -34,29 +34,48 @@ jobs:
           #include <Arduino.h>
           #include <SPI.h>
           #include <Adafruit_ST7735.h>
-          // Software SPI with explicit ESP32 pins; test alternative panel initialization modes.
-          Adafruit_ST7735 tft(16, 7, 6, 5, 15);
+          #include <Adafruit_ST7789.h>
+          // Explicit software SPI pin order: CS, DC, MOSI, SCLK, RST.
+          Adafruit_ST7735 panel7735(16, 7, 6, 5, 15);
+          Adafruit_ST7789 panel7789(16, 7, 6, 5, 15);
+          Adafruit_SPITFT *panel = nullptr;
           void setup() {
             Serial.begin(115200);
             pinMode(4, OUTPUT);
             digitalWrite(4, HIGH);
             delay(300);
+            Serial.println("MDZ DISPLAY V3: select mode within 10 seconds");
+            Serial.println("1=ST7735 RED, 2=GREEN, 3=BLACK, 4=ST7789");
+            Serial.println("Default: 1. Reset to choose another mode.");
+            int mode=1;
+            uint32_t start=millis();
+            while (millis()-start<10000) {
+              if (Serial.available()) {
+                char c=Serial.read();
+                if(c>='1' && c<='4') { mode=c-'0'; break; }
+              }
+              delay(20);
+            }
+            Serial.printf("Initializing mode %d\n",mode);
+            if(mode==4) {
+              panel7789.init(128,160);
+              panel=&panel7789;
+            } else {
+              const uint8_t modes[]={INITR_REDTAB, INITR_GREENTAB, INITR_BLACKTAB};
+              panel7735.initR(modes[mode-1]);
+              panel=&panel7735;
+            }
+            panel->setRotation(0);
+            Serial.println("Initialization finished");
           }
           void loop() {
-            const uint8_t modes[] = {INITR_GREENTAB, INITR_REDTAB, INITR_BLACKTAB};
-            const char* modeNames[] = {"GREEN TAB", "RED TAB", "BLACK TAB"};
-            const uint16_t colors[] = {ST77XX_RED, ST77XX_GREEN, ST77XX_BLUE, ST77XX_BLACK};
-            const char* names[] = {"RED", "GREEN", "BLUE", "BLACK"};
-            for (int m=0; m<3; ++m) {
-              Serial.println(modeNames[m]);
-              tft.initR(modes[m]);
-              tft.setSPISpeed(100000);
-              tft.setRotation(1);
-              for (int i=0; i<4; ++i) {
-                Serial.println(names[i]);
-                tft.fillScreen(colors[i]);
-                delay(2000);
-              }
+            const uint16_t colors[]={ST77XX_RED,ST77XX_GREEN,ST77XX_BLUE,ST77XX_BLACK};
+            const char* names[]={"RED","GREEN","BLUE","BLACK"};
+            for(int i=0;i<4;i++) {
+              Serial.println(names[i]);
+              panel->fillScreen(colors[i]);
+              Serial.println("Write finished");
+              delay(2000);
             }
           }
           EOF
@@ -68,10 +87,10 @@ jobs:
           mkdir -p dist
           B=diagnostic/.pio/build/screen
           BOOT="$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"
-          python -m esptool --chip esp32s3 merge_bin --flash_mode dio --flash_size 8MB -o dist/MDZ-Display-Test-V2.bin 0x0 "$B/bootloader.bin" 0x8000 "$B/partitions.bin" 0xe000 "$BOOT" 0x10000 "$B/firmware.bin"
-          sha256sum dist/MDZ-Display-Test-V2.bin
+          python -m esptool --chip esp32s3 merge_bin --flash_mode dio --flash_size 8MB -o dist/MDZ-Display-Test-V3.bin 0x0 "$B/bootloader.bin" 0x8000 "$B/partitions.bin" 0xe000 "$BOOT" 0x10000 "$B/firmware.bin"
+          sha256sum dist/MDZ-Display-Test-V3.bin
       - uses: actions/upload-artifact@v4
         with:
-          name: MDZ-Display-Test-V2
-          path: dist/MDZ-Display-Test-V2.bin
+          name: MDZ-Display-Test-V3
+          path: dist/MDZ-Display-Test-V3.bin
           if-no-files-found: error
