@@ -20,7 +20,15 @@
 #endif
 
 namespace {
-constexpr uint8_t MAX_AIRCRAFT_ON_SCREEN = 5;
+constexpr uint8_t MAX_AIRCRAFT_ON_SCREEN = 24;
+constexpr uint16_t BG=0x0843, CYAN=0x5FFE, GRID=0x234C, GREEN=0x87F0, WHITE=0xEFFF;
+uint32_t lastRequest=0;
+bool requested=false;
+struct Contact { String flight, type, reg, alt, speed, hex, squawk; float range, bearing, track; };
+Contact contacts[MAX_AIRCRAFT_ON_SCREEN];
+int count=0, selected=0;
+String statusText;
+
 
 double distanceNm(double lat, double lon) {
     constexpr double earthRadiusNm = 3440.065;
@@ -41,13 +49,15 @@ String jsonValueAsText(JsonVariantConst value, const char *fallback = "?") {
     return String(fallback);
 }
 
-void showScan() {
+bool fetchContacts() {
+    if(requested && millis()-lastRequest<180000UL) {statusText="Cached / 3 min"; return false;}
+    requested=true; lastRequest=millis();
     if (WiFi.status() != WL_CONNECTED) {
-        displayTextLine("Connect to Wi-Fi first", true);
-        return;
+        statusText="Connect WiFi";
+        return false;
     }
 
-    displayTextLine("MDZ SkyScan: loading", false);
+    statusText="Loading";
     WiFiClientSecure client;
     client.setInsecure(); // Public, read-only aircraft data; no credentials are sent.
 
@@ -58,17 +68,16 @@ void showScan() {
     http.useHTTP10(false);
     http.addHeader("Accept-Encoding", "identity");
     if (!http.begin(client, url)) {
-        displayTextLine("SkyScan: connection error", true);
-        return;
+        statusText="Connection error";
+        return false;
     }
 
     const int status = http.GET();
     Serial.printf("SkyScan HTTP status: %d\n", status);
     if (status != HTTP_CODE_OK) {
         http.end();
-        if (status == 429) displayTextLine("SkyScan: daily limit reached", true);
-        else displayTextLine("SkyScan HTTP " + String(status), true);
-        return;
+        statusText="HTTP "+String(status);
+        return false;
     }
 
     JsonDocument filter;
@@ -77,55 +86,98 @@ void showScan() {
     filter["ac"][0]["gs"] = true;
     filter["ac"][0]["lat"] = true;
     filter["ac"][0]["lon"] = true;
+    for(const char* key : {"t","r","hex","squawk","track","dir","dst"}) filter["ac"][0][key]=true;
     JsonDocument response;
     DeserializationError error = deserializeJson(response, http.getString(), DeserializationOption::Filter(filter));
     http.end();
     if (error) {
         Serial.printf("SkyScan JSON error: %s\n", error.c_str());
-        displayTextLine("SkyScan: invalid data", true);
-        return;
+        statusText="Invalid data";
+        return false;
     }
 
-    JsonArrayConst aircraft = response["ac"].as<JsonArrayConst>();
-    tft.fillScreen(bruceConfig.bgColor);
-    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
-    tft.setTextSize(FP);
-    tft.setCursor(2, 2);
-    tft.println("MDZ SKYSCAN");
-    tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
-    tft.printf("Gatineau / %d nm\n", MDZ_SKYSCAN_RADIUS_NM);
 
-    Serial.printf("SkyScan aircraft: %u\n", (unsigned)aircraft.size());
-    if (aircraft.isNull() || aircraft.size() == 0) {
-        tft.println("No aircraft reported");
-    } else {
-        uint8_t shown = 0;
-        for (JsonVariantConst item : aircraft) {
-            if (shown >= MAX_AIRCRAFT_ON_SCREEN) break;
-            const String callsign = jsonValueAsText(item["flight"], "Unknown");
-            const String altitude = jsonValueAsText(item["alt_baro"]);
-            const String speed = jsonValueAsText(item["gs"]);
-            const double lat = item["lat"] | 0.0;
-            const double lon = item["lon"] | 0.0;
-            const double range = (lat == 0.0 && lon == 0.0) ? -1.0 : distanceNm(lat, lon);
-
-            String row = callsign;
-            row.trim();
-            if (row.length() > 8) row = row.substring(0, 8);
-            row += " " + altitude + "ft";
-            if (speed != "?") row += " " + speed + "kt";
-            tft.println(row);
-            if (range >= 0) {
-                tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
-                tft.printf("  %.1f nm\n", range);
-                tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
-            }
-            shown++;
+    JsonArrayConst aircraft=response["ac"].as<JsonArrayConst>();
+    if(aircraft.isNull()){statusText="Invalid response";return false;}
+    count=0;
+    for(JsonVariantConst item:aircraft){
+        if(item["lat"].isNull() || item["lon"].isNull()) continue;
+        double lat=item["lat"].as<double>(), lon=item["lon"].as<double>();
+        float range=distanceNm(lat,lon);
+        if(range>MDZ_SKYSCAN_RADIUS_NM) continue;
+        double p1=MDZ_SKYSCAN_LAT*DEG_TO_RAD,p2=lat*DEG_TO_RAD,dl=(lon-MDZ_SKYSCAN_LON)*DEG_TO_RAD;
+        float bearing=fmodf(360+atan2(sin(dl)*cos(p2),cos(p1)*sin(p2)-sin(p1)*cos(p2)*cos(dl))*RAD_TO_DEG,360);
+        Contact c;
+        c.hex=jsonValueAsText(item["hex"]);
+        c.flight=jsonValueAsText(item["flight"],"");c.flight.trim();if(!c.flight.length())c.flight=c.hex;
+        c.type=jsonValueAsText(item["t"]);c.reg=jsonValueAsText(item["r"]);
+        c.alt=jsonValueAsText(item["alt_baro"]);c.speed=jsonValueAsText(item["gs"]);
+        c.squawk=jsonValueAsText(item["squawk"]);c.range=range;c.bearing=bearing;c.track=item["track"]|-1.0f;
+        int pos=count; if(pos>=MAX_AIRCRAFT_ON_SCREEN)pos=MAX_AIRCRAFT_ON_SCREEN-1;
+        if(count==MAX_AIRCRAFT_ON_SCREEN && range>=contacts[pos].range)continue;
+        while(pos>0 && contacts[pos-1].range>range){contacts[pos]=contacts[pos-1];--pos;}
+        contacts[pos]=c;if(count<MAX_AIRCRAFT_ON_SCREEN)++count;
+    }
+    selected=0; statusText="LIVE";return true;
+}
+void txt(int x,int y,String str,uint16_t color=CYAN){tft.setTextColor(color,BG);tft.setCursor(x,y);tft.print(str);}
+void render(bool detail){
+    tft.fillScreen(BG);tft.setTextSize(1);tft.setTextFont(1);tft.setTextDatum(0);
+    tft.drawRect(0,0,160,128,CYAN);txt(3,4,"MDZ SKYSCAN");txt(120,4,detail?"INFO":"RADAR");
+    tft.drawFastHLine(0,15,160,CYAN);tft.drawFastHLine(0,113,160,CYAN);
+    if(!detail || !count){
+        const int x=47,y=64,R=39;
+        for(int r=13;r<=39;r+=13)tft.drawCircle(x,y,r,GRID);
+        tft.drawFastHLine(x-R,y,2*R+1,GRID);tft.drawFastVLine(x,y-R,2*R+1,GRID);txt(44,17,"N");txt(44,105,"S");
+        tft.drawFastVLine(94,16,97,CYAN);txt(97,18,String(count)+" CONTACTS");
+        for(int i=0;i<count;i++){
+            float a=contacts[i].bearing*DEG_TO_RAD;float d=R*contacts[i].range/MDZ_SKYSCAN_RADIUS_NM;
+            int px=x+roundf(d*sinf(a)),py=y-roundf(d*cosf(a));
+            tft.fillCircle(px,py,i==selected?3:2,i==selected?WHITE:GREEN);
+            if(i==selected)tft.drawCircle(px,py,5,CYAN);
         }
+        int start=(selected/4)*4;
+        for(int j=0;j<4 && start+j<count;j++){int i=start+j,yy=30+j*20;
+            if(i==selected)tft.drawRect(95,yy-1,64,19,CYAN);
+            txt(98,yy,contacts[i].flight.substring(0,9),i==selected?WHITE:CYAN);
+            txt(98,yy+9,String(contacts[i].range,1)+"nm",GREEN);
+        }
+        if(!count)txt(98,45,"NO DATA");
+        txt(3,116,"< > INFO");txt(65,116,statusText.substring(0,15),GREEN);
+    }else{
+        Contact &c=contacts[selected];tft.setTextSize(2);txt(4,20,c.flight.substring(0,8),GREEN);tft.setTextSize(1);
+        txt(4,40,c.type+" "+c.reg);txt(4,51,"ALT "+c.alt+"ft",WHITE);txt(4,62,"SPD "+c.speed+"kt",WHITE);
+        txt(4,73,"RNG "+String(c.range,1)+"nm",GREEN);txt(4,84,"BRG "+String(c.bearing,0)+"deg");
+        txt(4,95,"HEX "+c.hex);txt(4,104,"SQ "+c.squawk);
+        for(int gx=111;gx<158;gx+=9)tft.drawFastVLine(gx,43,46,GRID);
+        for(int gy=43;gy<90;gy+=9)tft.drawFastHLine(111,gy,46,GRID);
+        if(c.track>=0){float a=c.track*DEG_TO_RAD;int dx=roundf(18*sinf(a)),dy=-roundf(18*cosf(a));
+            tft.drawLine(134-dx/2,66-dy/2,134+dx,66+dy,CYAN);tft.fillCircle(134+dx,66+dy,3,GREEN);
+            txt(112,94,String(c.track,0)+"deg");
+        }else txt(113,60,"N/A");
+        txt(3,116,"< > RADAR");txt(105,116,String(selected+1)+"/"+String(count));
     }
-    tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
-    tft.println("Data: ADSB.lol");
-    displayTextLine("Press any button to return", true);
+}
+void showScan(){
+    bool detail=false;
+    tft.fillScreen(BG);txt(4,4,"SkyScan loading...");
+    fetchContacts();render(detail);
+    while(digitalRead(11)==LOW)delay(10);
+    bool left=false,right=false,sel=false;uint32_t down=0;bool changed=false;
+    for(;;){
+        bool l=digitalRead(12)==LOW,r=digitalRead(13)==LOW,k=digitalRead(11)==LOW;
+        if(k&&!sel)down=millis();
+        if(k&&millis()-down>=750){while(digitalRead(11)==LOW)delay(10);break;}
+        if(!k&&sel){detail=!detail;changed=true;}
+        if(count && l&&!left){selected=(selected+count-1)%count;changed=true;}
+        if(count && r&&!right){selected=(selected+1)%count;changed=true;}
+        left=l;right=r;sel=k;
+        if(millis()-lastRequest>=180000UL){fetchContacts();changed=true;}
+        if(changed){render(detail);changed=false;}
+        delay(40);
+    }
+    tft.fillScreen(bruceConfig.bgColor);
+    AnyKeyPress=false;SelPress=false;PrevPress=false;NextPress=false;EscPress=false;DownPress=false;
 }
 } // namespace
 
