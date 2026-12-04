@@ -53,6 +53,44 @@ def main() -> None:
     replace_once(board_ini, "-DFP=1 ; Text size",
                  "; FP is defined by Bruce after dependency headers are parsed.")
 
+    # Match the proven Black Tab diagnostic's complete address setup.
+    replace_once(board_ini, "-DTFT_RGB_ORDER=TFT_BGR", "-DTFT_RGB_ORDER=TFT_RGB")
+    replace_once(board_ini, "-DSPI_FREQUENCY=1000000 ; MDZ prototype display wiring",
+                 "-DSPI_FREQUENCY=500000 ; MDZ prototype display wiring")
+    init = source / "lib/TFT_eSPI/TFT_Drivers/ST7735_Init.h"
+    replace_once(init, "120,            //     500 ms delay",
+                 "255,            //     500 ms delay")
+    replace_once(init, """} else if (tabcolor == INITR_BLACKTAB) {
+            writecommand(ST7735_MADCTL);""",
+                 """} else if (tabcolor == INITR_BLACKTAB) {
+            commandList(Rcmd2red);
+            colstart = 0;
+            rowstart = 0;
+            writecommand(ST7735_MADCTL);""")
+    # No radio module or SD card is installed on this prototype. Avoid probing
+    # the display's shared SPI bus during startup, before it is fully initialized.
+    startup = source / "src/main.cpp"
+    replace_once(startup, "bool checkFS = setupSdCard();",
+                 "bool checkFS = false; // MDZ prototype: no SD card at boot")
+    replace_once(startup, """#if TFT_MOSI > 0
+    if (bruceConfigPins.CC1101_bus.mosi""",
+                 """#if 0 // MDZ prototype: no CC1101 at boot
+#if TFT_MOSI > 0
+    if (bruceConfigPins.CC1101_bus.mosi""")
+    replace_once(startup, "else initCC1101once(NULL);",
+                 "else initCC1101once(NULL);\n#endif // MDZ prototype")
+    replace_once(startup, "    tft.init();\n    tft.setRotation(bruceConfigPins.rotation);",
+                 "    delay(300);\n    tft.init(INITR_BLACKTAB);\n    tft.setRotation(1);")
+    replace_once(startup, """    tft.setRotation(bruceConfigPins.rotation); // sometimes it misses the first command
+    tft.invertDisplay(bruceConfig.colorInverted);
+    tft.setRotation(bruceConfigPins.rotation);""",
+                 """    bruceConfigPins.rotation = 1;
+    bruceConfig.colorInverted = 0;
+    tft.setRotation(1);
+    delay(20);
+    tft.invertDisplay(false);
+    tft.fillScreen(TFT_BLACK);""")
+
     # GPIO 9/11/12/13/14 are the documented five-button layout.
     (source / "boards/esp32-s3-st7735/interface.cpp").write_text(
         (overlay / "esp32-s3-st7735-interface.cpp").read_text(encoding="utf-8"),
