@@ -52,25 +52,35 @@ void showScan() {
     client.setInsecure(); // Public, read-only aircraft data; no credentials are sent.
 
     HTTPClient http;
-    String url = "https://api.airplanes.live/v2/point/" + String(MDZ_SKYSCAN_LAT, 4) + "/" +
-                 String(MDZ_SKYSCAN_LON, 4) + "/" + String(MDZ_SKYSCAN_RADIUS_NM);
+    String url = "https://api.adsb.lol/v2/lat/" + String(MDZ_SKYSCAN_LAT, 4) + "/lon/" +
+                 String(MDZ_SKYSCAN_LON, 4) + "/dist/" + String(MDZ_SKYSCAN_RADIUS_NM);
     http.setTimeout(12000);
+    http.useHTTP10(true);
     if (!http.begin(client, url)) {
         displayTextLine("SkyScan: connection error", true);
         return;
     }
 
     const int status = http.GET();
+    Serial.printf("SkyScan HTTP status: %d\n", status);
     if (status != HTTP_CODE_OK) {
         http.end();
-        displayTextLine("SkyScan: data unavailable", true);
+        if (status == 429) displayTextLine("SkyScan: daily limit reached", true);
+        else displayTextLine("SkyScan HTTP " + String(status), true);
         return;
     }
 
+    JsonDocument filter;
+    filter["ac"][0]["flight"] = true;
+    filter["ac"][0]["alt_baro"] = true;
+    filter["ac"][0]["gs"] = true;
+    filter["ac"][0]["lat"] = true;
+    filter["ac"][0]["lon"] = true;
     JsonDocument response;
-    DeserializationError error = deserializeJson(response, http.getStream());
+    DeserializationError error = deserializeJson(response, http.getStream(), DeserializationOption::Filter(filter));
     http.end();
     if (error) {
+        Serial.printf("SkyScan JSON error: %s\n", error.c_str());
         displayTextLine("SkyScan: invalid data", true);
         return;
     }
@@ -84,6 +94,7 @@ void showScan() {
     tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
     tft.printf("Gatineau / %d nm\n", MDZ_SKYSCAN_RADIUS_NM);
 
+    Serial.printf("SkyScan aircraft: %u\n", (unsigned)aircraft.size());
     if (aircraft.isNull() || aircraft.size() == 0) {
         tft.println("No aircraft reported");
     } else {
@@ -112,7 +123,7 @@ void showScan() {
         }
     }
     tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
-    tft.println("Public ADS-B/MLAT feed");
+    tft.println("Data: ADSB.lol");
     displayTextLine("Press any button to return", true);
 }
 } // namespace
