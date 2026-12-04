@@ -21,7 +21,7 @@
 
 namespace {
 constexpr uint8_t MAX_AIRCRAFT_ON_SCREEN = 24;
-constexpr uint16_t BG=0x0843, CYAN=0x5FFE, GRID=0x234C, GREEN=0x87F0, WHITE=0xEFFF;
+constexpr uint16_t MDZ_SKY_BG=0x0843, MDZ_SKY_CYAN=0x5FFE, MDZ_SKY_GRID=0x234C, MDZ_SKY_GREEN=0x87F0, MDZ_SKY_WHITE=0xEFFF;
 uint32_t lastRequest=0;
 bool requested=false;
 struct Contact { String flight, type, reg, alt, speed, hex, squawk; float range, bearing, track; };
@@ -120,39 +120,39 @@ bool fetchContacts() {
     }
     selected=0; statusText="LIVE";return true;
 }
-void txt(int x,int y,String str,uint16_t color=CYAN){tft.setTextColor(color,BG);tft.setCursor(x,y);tft.print(str);}
+void txt(int x,int y,String str,uint16_t color=MDZ_SKY_CYAN){tft.setTextColor(color,MDZ_SKY_BG);tft.setCursor(x,y);tft.print(str);}
 void render(bool detail){
-    tft.fillScreen(BG);tft.setTextSize(1);tft.setTextFont(1);tft.setTextDatum(0);
-    tft.drawRect(0,0,160,128,CYAN);txt(3,4,"MDZ SKYSCAN");txt(120,4,detail?"INFO":"RADAR");
-    tft.drawFastHLine(0,15,160,CYAN);tft.drawFastHLine(0,113,160,CYAN);
+    tft.fillScreen(MDZ_SKY_BG);tft.setTextSize(1);tft.setTextFont(1);tft.setTextDatum(0);
+    tft.drawRect(0,0,160,128,MDZ_SKY_CYAN);txt(3,4,"MDZ SKYSCAN");txt(120,4,detail?"INFO":"RADAR");
+    tft.drawFastHLine(0,15,160,MDZ_SKY_CYAN);tft.drawFastHLine(0,113,160,MDZ_SKY_CYAN);
     if(!detail || !count){
         const int x=47,y=64,R=39;
-        for(int r=13;r<=39;r+=13)tft.drawCircle(x,y,r,GRID);
-        tft.drawFastHLine(x-R,y,2*R+1,GRID);tft.drawFastVLine(x,y-R,2*R+1,GRID);txt(44,17,"N");txt(44,105,"S");
-        tft.drawFastVLine(94,16,97,CYAN);txt(97,18,String(count)+" CONTACTS");
+        for(int r=13;r<=39;r+=13)tft.drawCircle(x,y,r,MDZ_SKY_GRID);
+        tft.drawFastHLine(x-R,y,2*R+1,MDZ_SKY_GRID);tft.drawFastVLine(x,y-R,2*R+1,MDZ_SKY_GRID);txt(44,17,"N");txt(44,105,"S");
+        tft.drawFastVLine(94,16,97,MDZ_SKY_CYAN);txt(97,18,String(count)+" CONTACTS");
         for(int i=0;i<count;i++){
             float a=contacts[i].bearing*DEG_TO_RAD;float d=R*contacts[i].range/MDZ_SKYSCAN_RADIUS_NM;
             int px=x+roundf(d*sinf(a)),py=y-roundf(d*cosf(a));
-            tft.fillCircle(px,py,i==selected?3:2,i==selected?WHITE:GREEN);
-            if(i==selected)tft.drawCircle(px,py,5,CYAN);
+            tft.fillCircle(px,py,i==selected?3:2,i==selected?MDZ_SKY_WHITE:MDZ_SKY_GREEN);
+            if(i==selected)tft.drawCircle(px,py,5,MDZ_SKY_CYAN);
         }
         int start=(selected/4)*4;
         for(int j=0;j<4 && start+j<count;j++){int i=start+j,yy=30+j*20;
-            if(i==selected)tft.drawRect(95,yy-1,64,19,CYAN);
-            txt(98,yy,contacts[i].flight.substring(0,9),i==selected?WHITE:CYAN);
-            txt(98,yy+9,String(contacts[i].range,1)+"nm",GREEN);
+            if(i==selected)tft.drawRect(95,yy-1,64,19,MDZ_SKY_CYAN);
+            txt(98,yy,contacts[i].flight.substring(0,9),i==selected?MDZ_SKY_WHITE:MDZ_SKY_CYAN);
+            txt(98,yy+9,String(contacts[i].range,1)+"nm",MDZ_SKY_GREEN);
         }
         if(!count)txt(98,45,"NO DATA");
-        txt(3,116,"< > INFO");txt(65,116,statusText.substring(0,15),GREEN);
+        txt(3,116,"< > INFO");txt(65,116,statusText.substring(0,15),MDZ_SKY_GREEN);
     }else{
-        Contact &c=contacts[selected];tft.setTextSize(2);txt(4,20,c.flight.substring(0,8),GREEN);tft.setTextSize(1);
-        txt(4,40,c.type+" "+c.reg);txt(4,51,"ALT "+c.alt+"ft",WHITE);txt(4,62,"SPD "+c.speed+"kt",WHITE);
-        txt(4,73,"RNG "+String(c.range,1)+"nm",GREEN);txt(4,84,"BRG "+String(c.bearing,0)+"deg");
+        Contact &c=contacts[selected];tft.setTextSize(2);txt(4,20,c.flight.substring(0,8),MDZ_SKY_GREEN);tft.setTextSize(1);
+        txt(4,40,c.type+" "+c.reg);txt(4,51,"ALT "+c.alt+"ft",MDZ_SKY_WHITE);txt(4,62,"SPD "+c.speed+"kt",MDZ_SKY_WHITE);
+        txt(4,73,"RNG "+String(c.range,1)+"nm",MDZ_SKY_GREEN);txt(4,84,"BRG "+String(c.bearing,0)+"deg");
         txt(4,95,"HEX "+c.hex);txt(4,104,"SQ "+c.squawk);
-        for(int gx=111;gx<158;gx+=9)tft.drawFastVLine(gx,43,46,GRID);
-        for(int gy=43;gy<90;gy+=9)tft.drawFastHLine(111,gy,46,GRID);
+        for(int gx=111;gx<158;gx+=9)tft.drawFastVLine(gx,43,46,MDZ_SKY_GRID);
+        for(int gy=43;gy<90;gy+=9)tft.drawFastHLine(111,gy,46,MDZ_SKY_GRID);
         if(c.track>=0){float a=c.track*DEG_TO_RAD;int dx=roundf(18*sinf(a)),dy=-roundf(18*cosf(a));
-            tft.drawLine(134-dx/2,66-dy/2,134+dx,66+dy,CYAN);tft.fillCircle(134+dx,66+dy,3,GREEN);
+            tft.drawLine(134-dx/2,66-dy/2,134+dx,66+dy,MDZ_SKY_CYAN);tft.fillCircle(134+dx,66+dy,3,MDZ_SKY_GREEN);
             txt(112,94,String(c.track,0)+"deg");
         }else txt(113,60,"N/A");
         txt(3,116,"< > RADAR");txt(105,116,String(selected+1)+"/"+String(count));
@@ -160,7 +160,7 @@ void render(bool detail){
 }
 void showScan(){
     bool detail=false;
-    tft.fillScreen(BG);txt(4,4,"SkyScan loading...");
+    tft.fillScreen(MDZ_SKY_BG);txt(4,4,"SkyScan loading...");
     fetchContacts();render(detail);
     while(digitalRead(11)==LOW)delay(10);
     bool left=false,right=false,sel=false;uint32_t down=0;bool changed=false;
