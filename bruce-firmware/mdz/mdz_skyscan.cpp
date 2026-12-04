@@ -55,7 +55,8 @@ void showScan() {
     String url = "https://api.adsb.lol/v2/lat/" + String(MDZ_SKYSCAN_LAT, 4) + "/lon/" +
                  String(MDZ_SKYSCAN_LON, 4) + "/dist/" + String(MDZ_SKYSCAN_RADIUS_NM);
     http.setTimeout(12000);
-    http.useHTTP10(true);
+    http.useHTTP10(false);
+    http.addHeader("Accept-Encoding", "identity");
     if (!http.begin(client, url)) {
         displayTextLine("SkyScan: connection error", true);
         return;
@@ -77,7 +78,7 @@ void showScan() {
     filter["ac"][0]["lat"] = true;
     filter["ac"][0]["lon"] = true;
     JsonDocument response;
-    DeserializationError error = deserializeJson(response, http.getStream(), DeserializationOption::Filter(filter));
+    DeserializationError error = deserializeJson(response, http.getString(), DeserializationOption::Filter(filter));
     http.end();
     if (error) {
         Serial.printf("SkyScan JSON error: %s\n", error.c_str());
