@@ -102,17 +102,17 @@ def main() -> None:
     # Add native C++ menu support. This does not rely on Bruce's JS interpreter.
     skyscan_dir = source / "src/modules/mdz"
     skyscan_dir.mkdir(parents=True, exist_ok=True)
-    for name in ("mdz_skyscan.h", "mdz_skyscan.cpp"):
+    for name in ("mdz_skyscan.h", "mdz_skyscan.cpp", "mdz_ble.h", "mdz_ble.cpp"):
         (skyscan_dir / name).write_text((overlay / name).read_text(encoding="utf-8"),
                                         encoding="utf-8")
 
     menu_header = source / "src/core/main_menu.h"
     replace_once(menu_header, '#include "menu_items/AppsMenu.h"',
-                 '#include "menu_items/AppsMenu.h"\n#include "../modules/mdz/mdz_skyscan.h"')
-    replace_once(menu_header, "    AppsMenu appsMenu;", "    AppsMenu appsMenu;\n    MdzSkyScanMenu mdzSkyScanMenu;")
+                 '#include "menu_items/AppsMenu.h"\n#include "../modules/mdz/mdz_skyscan.h"\n#include "../modules/mdz/mdz_ble.h"')
+    replace_once(menu_header, "    AppsMenu appsMenu;", "    AppsMenu appsMenu;\n    MdzSkyScanMenu mdzSkyScanMenu;\n    MdzBleMenu mdzBleMenu;")
 
     menu_source = source / "src/core/main_menu.cpp"
-    replace_once(menu_source, "        &gpsMenu,", "        &gpsMenu,\n        &mdzSkyScanMenu,")
+    replace_once(menu_source, "        &gpsMenu,", "        &gpsMenu,\n        &mdzSkyScanMenu,\n        &mdzBleMenu,")
 
     # Keep Bruce's boot sequence, replacing its generic title with a short radar sweep.
     main_cpp = source / "src/main.cpp"
