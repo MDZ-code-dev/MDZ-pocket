@@ -24,6 +24,7 @@ constexpr uint8_t MAX_AIRCRAFT_ON_SCREEN = 24;
 constexpr uint16_t MDZ_SKY_BG=0x0843, MDZ_SKY_CYAN=0x5FFE, MDZ_SKY_GRID=0x234C, MDZ_SKY_GREEN=0x87F0, MDZ_SKY_WHITE=0xEFFF;
 uint32_t lastRequest=0;
 bool requested=false;
+uint32_t retryInterval=180000UL;
 struct Contact { String flight, type, reg, alt, speed, hex, squawk; float range, bearing, track; };
 Contact contacts[MAX_AIRCRAFT_ON_SCREEN];
 int count=0, selected=0;
@@ -50,9 +51,10 @@ String jsonValueAsText(JsonVariantConst value, const char *fallback = "?") {
 }
 
 bool fetchContacts() {
-    if(requested && millis()-lastRequest<180000UL) {statusText="Cached / 3 min"; return false;}
-    requested=true; lastRequest=millis();
+    if(requested && millis()-lastRequest<retryInterval) return false;
+    requested=true; lastRequest=millis(); retryInterval=180000UL;
     if (WiFi.status() != WL_CONNECTED) {
+        retryInterval=10000UL;
         statusText="Connect WiFi";
         return false;
     }
@@ -118,7 +120,7 @@ bool fetchContacts() {
         while(pos>0 && contacts[pos-1].range>range){contacts[pos]=contacts[pos-1];--pos;}
         contacts[pos]=c;if(count<MAX_AIRCRAFT_ON_SCREEN)++count;
     }
-    selected=0; statusText="LIVE";return true;
+    selected=0; statusText=count ? "LIVE" : "No aircraft";return true;
 }
 void txt(int x,int y,String str,uint16_t color=MDZ_SKY_CYAN){tft.setTextColor(color,MDZ_SKY_BG);tft.setCursor(x,y);tft.print(str);}
 void render(bool detail){
@@ -142,7 +144,7 @@ void render(bool detail){
             txt(98,yy,contacts[i].flight.substring(0,9),i==selected?MDZ_SKY_WHITE:MDZ_SKY_CYAN);
             txt(98,yy+9,String(contacts[i].range,1)+"nm",MDZ_SKY_GREEN);
         }
-        if(!count)txt(98,45,"NO DATA");
+        if(!count){txt(98,45,statusText=="No aircraft"?"NO PLANES":"NO DATA");}
         txt(3,116,"< > INFO");txt(65,116,statusText.substring(0,15),MDZ_SKY_GREEN);
     }else{
         Contact &c=contacts[selected];tft.setTextSize(2);txt(4,20,c.flight.substring(0,8),MDZ_SKY_GREEN);tft.setTextSize(1);
@@ -172,7 +174,7 @@ void showScan(){
         if(count && l&&!left){selected=(selected+count-1)%count;changed=true;}
         if(count && r&&!right){selected=(selected+1)%count;changed=true;}
         left=l;right=r;sel=k;
-        if(millis()-lastRequest>=180000UL){fetchContacts();changed=true;}
+        if(millis()-lastRequest>=retryInterval){fetchContacts();changed=true;}
         if(changed){render(detail);changed=false;}
         delay(40);
     }
