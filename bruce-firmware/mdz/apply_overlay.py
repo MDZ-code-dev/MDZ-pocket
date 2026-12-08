@@ -129,6 +129,20 @@ def main() -> None:
     ); // will draw outside the screen on non touch devices
 }'''
     new_splash = '''void boot_screen() {
+    // MDZ passive buzzer diagnostic: bounded software square wave, no LEDC resource conflicts.
+    constexpr uint8_t buzzerPin = 2;
+    pinMode(buzzerPin, OUTPUT);
+    digitalWrite(buzzerPin, LOW);
+    for (int beep = 0; beep < 3; ++beep) {
+        for (int cycle = 0; cycle < 180; ++cycle) {
+            digitalWrite(buzzerPin, HIGH);
+            delayMicroseconds(250);
+            digitalWrite(buzzerPin, LOW);
+            delayMicroseconds(250);
+        }
+        delay(70);
+    }
+    digitalWrite(buzzerPin, LOW);
     const int cx = tftWidth / 2;
     const int cy = tftHeight * 2 / 3;
     const int radius = min(tftWidth, tftHeight) / 4;
