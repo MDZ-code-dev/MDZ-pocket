@@ -129,20 +129,7 @@ def main() -> None:
     ); // will draw outside the screen on non touch devices
 }'''
     new_splash = '''void boot_screen() {
-    // MDZ passive buzzer diagnostic: bounded software square wave, no LEDC resource conflicts.
-    constexpr uint8_t buzzerPin = 2;
-    pinMode(buzzerPin, OUTPUT);
-    digitalWrite(buzzerPin, LOW);
-    for (int beep = 0; beep < 3; ++beep) {
-        for (int cycle = 0; cycle < 180; ++cycle) {
-            digitalWrite(buzzerPin, HIGH);
-            delayMicroseconds(250);
-            digitalWrite(buzzerPin, LOW);
-            delayMicroseconds(250);
-        }
-        delay(70);
-    }
-    digitalWrite(buzzerPin, LOW);
+    mdzSoundStartup();
     const int cx = tftWidth / 2;
     const int cy = tftHeight * 2 / 3;
     const int radius = min(tftWidth, tftHeight) / 4;
@@ -166,6 +153,99 @@ def main() -> None:
     }
 }'''
     replace_once(main_cpp, old_splash, new_splash)
+
+    # Shared sound helpers, using the proven GPIO 2 software waveform.
+    (source / "src/mdz_sound.h").write_text(r'''#pragma once
+#include <Arduino.h>
+#include <Preferences.h>
+#include <WiFi.h>
+
+inline bool &mdzSoundEnabled() {
+    static bool enabled = []() {
+        Preferences p;
+        if (!p.begin("mdzsound", true)) return true;
+        bool value = p.getBool("enabled", true);
+        p.end();
+        return value;
+    }();
+    return enabled;
+}
+inline void mdzSoundToggle() {
+    bool &enabled = mdzSoundEnabled();
+    enabled = !enabled;
+    Preferences p;
+    if (p.begin("mdzsound", false)) {
+        p.putBool("enabled", enabled);
+        p.end();
+    }
+    pinMode(2, OUTPUT);
+    digitalWrite(2, LOW);
+}
+inline void mdzSoundNote(unsigned hz, unsigned ms) {
+    if (!mdzSoundEnabled() || !hz) return;
+    pinMode(2, OUTPUT);
+    const unsigned half = 500000UL / hz;
+    const unsigned cycles = hz * ms / 1000;
+    for (unsigned i = 0; i < cycles; ++i) {
+        digitalWrite(2, HIGH); delayMicroseconds(half);
+        digitalWrite(2, LOW); delayMicroseconds(half);
+    }
+    digitalWrite(2, LOW);
+}
+inline void mdzSoundStartup() {
+    pinMode(2, OUTPUT); digitalWrite(2, LOW);
+    if (!mdzSoundEnabled()) return;
+    mdzSoundNote(900, 65); delay(25);
+    mdzSoundNote(1350, 65); delay(25);
+    mdzSoundNote(2000, 110);
+}
+inline void mdzSoundWifiPoll() {
+    static bool wasConnected = false;
+    static uint32_t last = 0;
+    if (millis() - last < 500) return;
+    last = millis();
+    bool connected = WiFi.status() == WL_CONNECTED;
+    if (connected && !wasConnected && mdzSoundEnabled()) {
+        mdzSoundNote(1300, 35); delay(15); mdzSoundNote(1850, 45);
+    }
+    wasConnected = connected;
+}
+inline void mdzSoundError() {
+    if (!mdzSoundEnabled()) return;
+    mdzSoundNote(450, 60); delay(30); mdzSoundNote(450, 60);
+}
+''', encoding="utf-8")
+    replace_once(main_cpp, "void boot_screen() {", '#include "mdz_sound.h"\n\nvoid boot_screen() {')
+    sound_interface = source / "boards/esp32-s3-st7735/interface.cpp"
+    replace_once(sound_interface, "#include <Arduino.h>", '#include <Arduino.h>\n#include "mdz_sound.h"')
+    replace_once(sound_interface, "void InputHandler(void) {", "void InputHandler(void) {\n    mdzSoundWifiPoll();")
+    replace_once(sound_interface, "    AnyKeyPress = true;", """    if (select) mdzSoundNote(1800, 35);
+    else if (left && menuOptionLabel != "Main Menu") mdzSoundNote(650, 45);
+    else mdzSoundNote(1100, 15);
+    AnyKeyPress = true;""")
+    sound_scan = skyscan_dir / "mdz_skyscan.cpp"
+    replace_once(sound_scan, '#include "mdz_skyscan.h"', '#include "mdz_skyscan.h"\n#include "mdz_sound.h"')
+    replace_once(sound_scan, "    count=0;\n    for(JsonVariantConst item:aircraft){", """    String previous[MAX_AIRCRAFT_ON_SCREEN];
+    const int previousCount = count;
+    for (int i = 0; i < previousCount; ++i) previous[i] = contacts[i].hex;
+    count=0;
+    for(JsonVariantConst item:aircraft){""")
+    replace_once(sound_scan, '    selected=0; statusText=count ? "LIVE" : "No aircraft";return true;', """    bool newContact = false;
+    for (int i = 0; i < count; ++i) {
+        bool known = false;
+        for (int j = 0; j < previousCount; ++j) if (contacts[i].hex == previous[j]) known = true;
+        if (!known) { newContact = true; break; }
+    }
+    if (newContact) mdzSoundNote(2100, 45);
+    selected=0; statusText=count ? "LIVE" : "No aircraft";return true;""")
+    replace_once(sound_scan, '        statusText="HTTP "+String(status);', '        statusText="HTTP "+String(status);\n        mdzSoundError();')
+    replace_once(sound_scan, '        {"About SkyScan",', '''        {"Toggle sound", []() {
+            mdzSoundToggle();
+            if (mdzSoundEnabled()) mdzSoundNote(1800, 40);
+            displayTextLine(mdzSoundEnabled() ? "Sound ON" : "Sound OFF", true);
+        }},
+        {"About SkyScan",''')
+
 
     print("MDZ overlay applied: 8 MB layout, five buttons, MDZ splash and native SkyScan.")
 
