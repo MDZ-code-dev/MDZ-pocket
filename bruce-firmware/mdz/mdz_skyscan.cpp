@@ -8,6 +8,9 @@
 #include <WiFiClientSecure.h>
 #include <globals.h>
 #include <math.h>
+#include <atomic>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #ifndef MDZ_SKYSCAN_LAT
 #define MDZ_SKYSCAN_LAT 45.4765
@@ -21,7 +24,7 @@
 
 namespace {
 constexpr uint8_t MAX_AIRCRAFT_ON_SCREEN = 24;
-constexpr uint16_t MDZ_SKY_BG=0x0843, MDZ_SKY_CYAN=0x5FFE, MDZ_SKY_GRID=0x234C, MDZ_SKY_GREEN=0x87F0, MDZ_SKY_WHITE=0xEFFF;
+constexpr uint16_t MDZ_SKY_BG=0x0062, MDZ_SKY_CYAN=0x877F, MDZ_SKY_GRID=0x21C9, MDZ_SKY_GREEN=0xA797, MDZ_SKY_WHITE=0xE79E, MDZ_SKY_PANEL=0x08C4, MDZ_SKY_MUTED=0x8D57, MDZ_SKY_YELLOW=0xFEB1;
 uint32_t lastRequest=0;
 bool requested=false;
 uint32_t retryInterval=180000UL;
@@ -66,7 +69,8 @@ bool fetchContacts() {
     HTTPClient http;
     String url = "https://api.adsb.lol/v2/lat/" + String(MDZ_SKYSCAN_LAT, 4) + "/lon/" +
                  String(MDZ_SKYSCAN_LON, 4) + "/dist/" + String(MDZ_SKYSCAN_RADIUS_NM);
-    http.setTimeout(12000);
+    http.setConnectTimeout(5000);
+    http.setTimeout(6000);
     http.useHTTP10(false);
     http.addHeader("Accept-Encoding", "identity");
     if (!http.begin(client, url)) {
@@ -122,62 +126,134 @@ bool fetchContacts() {
     }
     selected=0; statusText=count ? "LIVE" : "No aircraft";return true;
 }
-void txt(int x,int y,String str,uint16_t color=MDZ_SKY_CYAN){tft.setTextColor(color,MDZ_SKY_BG);tft.setCursor(x,y);tft.print(str);}
-void render(bool detail){
-    tft.fillScreen(MDZ_SKY_BG);tft.setTextSize(1);tft.setTextFont(1);tft.setTextDatum(0);
-    tft.drawRect(0,0,160,128,MDZ_SKY_CYAN);txt(3,4,"MDZ SKYSCAN");txt(120,4,detail?"INFO":"RADAR");
-    tft.drawFastHLine(0,15,160,MDZ_SKY_CYAN);tft.drawFastHLine(0,113,160,MDZ_SKY_CYAN);
-    if(!detail || !count){
-        const int x=47,y=64,R=39;
-        for(int r=13;r<=39;r+=13)tft.drawCircle(x,y,r,MDZ_SKY_GRID);
-        tft.drawFastHLine(x-R,y,2*R+1,MDZ_SKY_GRID);tft.drawFastVLine(x,y-R,2*R+1,MDZ_SKY_GRID);txt(44,17,"N");txt(44,105,"S");
-        tft.drawFastVLine(94,16,97,MDZ_SKY_CYAN);txt(97,18,String(count)+" CONTACTS");
-        for(int i=0;i<count;i++){
-            float a=contacts[i].bearing*DEG_TO_RAD;float d=R*contacts[i].range/MDZ_SKYSCAN_RADIUS_NM;
-            int px=x+roundf(d*sinf(a)),py=y-roundf(d*cosf(a));
-            tft.fillCircle(px,py,i==selected?3:2,i==selected?MDZ_SKY_WHITE:MDZ_SKY_GREEN);
-            if(i==selected)tft.drawCircle(px,py,5,MDZ_SKY_CYAN);
-        }
-        int start=(selected/4)*4;
-        for(int j=0;j<4 && start+j<count;j++){int i=start+j,yy=30+j*20;
-            if(i==selected)tft.drawRect(95,yy-1,64,19,MDZ_SKY_CYAN);
-            txt(98,yy,contacts[i].flight.substring(0,9),i==selected?MDZ_SKY_WHITE:MDZ_SKY_CYAN);
-            txt(98,yy+9,String(contacts[i].range,1)+"nm",MDZ_SKY_GREEN);
-        }
-        if(!count){txt(98,45,statusText=="No aircraft"?"NO PLANES":"NO DATA");}
-        txt(3,116,"< > INFO");txt(65,116,statusText.substring(0,15),MDZ_SKY_GREEN);
-    }else{
-        Contact &c=contacts[selected];tft.setTextSize(2);txt(4,20,c.flight.substring(0,8),MDZ_SKY_GREEN);tft.setTextSize(1);
-        txt(4,40,c.type+" "+c.reg);txt(4,51,"ALT "+c.alt+"ft",MDZ_SKY_WHITE);txt(4,62,"SPD "+c.speed+"kt",MDZ_SKY_WHITE);
-        txt(4,73,"RNG "+String(c.range,1)+"nm",MDZ_SKY_GREEN);txt(4,84,"BRG "+String(c.bearing,0)+"deg");
-        txt(4,95,"HEX "+c.hex);txt(4,104,"SQ "+c.squawk);
-        for(int gx=111;gx<158;gx+=9)tft.drawFastVLine(gx,43,46,MDZ_SKY_GRID);
-        for(int gy=43;gy<90;gy+=9)tft.drawFastHLine(111,gy,46,MDZ_SKY_GRID);
-        if(c.track>=0){float a=c.track*DEG_TO_RAD;int dx=roundf(18*sinf(a)),dy=-roundf(18*cosf(a));
-            tft.drawLine(134-dx/2,66-dy/2,134+dx,66+dy,MDZ_SKY_CYAN);tft.fillCircle(134+dx,66+dy,3,MDZ_SKY_GREEN);
-            txt(112,94,String(c.track,0)+"deg");
-        }else txt(113,60,"N/A");
-        txt(3,116,"< > RADAR");txt(105,116,String(selected+1)+"/"+String(count));
+// The network task owns the original contact buffer. The display owns a separate
+// snapshot, so HTTPS and JSON parsing never prevent navigation or EXIT.
+Contact visible[MAX_AIRCRAFT_ON_SCREEN];
+int visibleCount=0, visibleSelected=0;
+String visibleStatus="CONNECT";
+std::atomic<int> fetchState{0}; // 0 idle, 1 running, 2 ready
+uint32_t nextFetch=0;
+bool hasSnapshot=false;
+
+void fetchTask(void *) {
+    fetchContacts();
+    fetchState.store(2, std::memory_order_release);
+    vTaskDelete(nullptr);
+}
+void startFetch() {
+    if(fetchState.load(std::memory_order_acquire)!=0) return;
+    fetchState.store(1,std::memory_order_release);
+    if(xTaskCreate(fetchTask,"sky-net",12288,nullptr,1,nullptr)!=pdPASS){
+        fetchState.store(0,std::memory_order_release);
+        visibleStatus="NO MEMORY";
+        nextFetch=millis()+10000;
     }
 }
-void showScan(){
-    bool detail=false;
-    tft.fillScreen(MDZ_SKY_BG);txt(4,4,"SkyScan loading...");
-    fetchContacts();render(detail);
-    while(digitalRead(11)==LOW)delay(10);
-    bool left=false,right=false,sel=false;uint32_t down=0;bool changed=false;
-    for(;;){
-        bool l=digitalRead(12)==LOW,r=digitalRead(13)==LOW,k=digitalRead(11)==LOW;
-        if(k&&!sel)down=millis();
-        if(k&&millis()-down>=750){while(digitalRead(11)==LOW)delay(10);break;}
-        if(!k&&sel){detail=!detail;changed=true;}
-        if(count && l&&!left){selected=(selected+count-1)%count;changed=true;}
-        if(count && r&&!right){selected=(selected+1)%count;changed=true;}
-        left=l;right=r;sel=k;
-        if(millis()-lastRequest>=retryInterval){fetchContacts();changed=true;}
-        if(changed){render(detail);changed=false;}
-        delay(40);
+bool receiveSnapshot() {
+    if(fetchState.load(std::memory_order_acquire)!=2) return false;
+    String oldHex=visibleCount?visible[visibleSelected].hex:String();
+    visibleCount=count; visibleSelected=0;
+    for(int i=0;i<count;++i){
+        visible[i]=contacts[i];
+        if(oldHex.length() && oldHex==visible[i].hex) visibleSelected=i;
     }
+    visibleStatus=statusText; hasSnapshot=true;
+    nextFetch=lastRequest+retryInterval;
+    fetchState.store(0,std::memory_order_release);
+    return true;
+}
+TFT_eSprite skyCanvas(&tft);
+void txt(int x,int y,String str,uint16_t color=MDZ_SKY_CYAN,uint16_t bg=MDZ_SKY_BG){
+    skyCanvas.setTextColor(color,bg);skyCanvas.setCursor(x,y);skyCanvas.print(str);
+}
+void aircraftIcon(int x,int y,float heading,uint16_t color){
+    float a=(heading<0?0:heading)*DEG_TO_RAD;
+    float sn=sinf(a),cs=cosf(a);
+    auto X=[&](float u,float v){return x+roundf(u*cs-v*sn);};
+    auto Y=[&](float u,float v){return y+roundf(u*sn+v*cs);};
+    skyCanvas.fillTriangle(X(0,-5),Y(0,-5),X(-2,4),Y(-2,4),X(2,4),Y(2,4),color);
+    skyCanvas.drawLine(X(-5,1),Y(-5,1),X(5,1),Y(5,1),color);
+}
+void render(bool detail){
+    skyCanvas.fillSprite(MDZ_SKY_BG);skyCanvas.setTextSize(1);skyCanvas.setTextFont(1);skyCanvas.setTextDatum(0);
+    skyCanvas.fillRect(0,0,160,16,MDZ_SKY_PANEL);
+    skyCanvas.drawFastHLine(0,0,160,MDZ_SKY_CYAN);
+    txt(3,4,"MDZ SKYSCAN",MDZ_SKY_CYAN,MDZ_SKY_PANEL);
+    txt(115,4,detail?"INFO":"RADAR",MDZ_SKY_GREEN,MDZ_SKY_PANEL);
+    if(!detail || !visibleCount){
+        const int x=46,y=65,R=38;
+        skyCanvas.drawRect(1,18,91,94,MDZ_SKY_GRID);
+        skyCanvas.drawRect(94,18,65,94,MDZ_SKY_GRID);
+        for(int r=12;r<=36;r+=12)skyCanvas.drawCircle(x,y,r,MDZ_SKY_GRID);
+        skyCanvas.drawFastHLine(x-R,y,2*R+1,MDZ_SKY_GRID);
+        skyCanvas.drawFastVLine(x,y-R,2*R+1,MDZ_SKY_GRID);
+        txt(43,20,"N",MDZ_SKY_MUTED);txt(3,103,String(MDZ_SKYSCAN_RADIUS_NM)+" NM",MDZ_SKY_MUTED);
+        txt(97,21,String(visibleCount)+" CONTACT",MDZ_SKY_MUTED);
+        for(int i=0;i<visibleCount;i++){
+            float a=visible[i].bearing*DEG_TO_RAD,d=R*visible[i].range/MDZ_SKYSCAN_RADIUS_NM;
+            int px=x+roundf(d*sinf(a)),py=y-roundf(d*cosf(a));
+            aircraftIcon(px,py,visible[i].track,i==visibleSelected?MDZ_SKY_CYAN:MDZ_SKY_GREEN);
+        }
+        int start=(visibleSelected/4)*4;
+        for(int j=0;j<4 && start+j<visibleCount;j++){
+            int i=start+j,yy=33+j*19;
+            skyCanvas.fillRect(96,yy,61,18,MDZ_SKY_PANEL);
+            if(i==visibleSelected)skyCanvas.drawFastVLine(96,yy,18,MDZ_SKY_CYAN);
+            txt(99,yy,visible[i].flight.substring(0,9),MDZ_SKY_CYAN,MDZ_SKY_PANEL);
+            txt(99,yy+9,String(visible[i].range,1)+" NM",MDZ_SKY_GREEN,MDZ_SKY_PANEL);
+        }
+        if(!visibleCount){txt(97,44,"NO DATA",MDZ_SKY_MUTED);}
+    }else{
+        Contact &c=visible[visibleSelected];
+        skyCanvas.fillRect(2,18,156,30,MDZ_SKY_PANEL);
+        skyCanvas.setTextSize(2);txt(5,20,c.flight.substring(0,8),MDZ_SKY_CYAN,MDZ_SKY_PANEL);skyCanvas.setTextSize(1);
+        txt(5,38,(c.type+" "+c.reg).substring(0,25),MDZ_SKY_MUTED,MDZ_SKY_PANEL);
+        const char *labels[]={"ALTITUDE","SPEED","DISTANCE","BEARING","ICAO HEX","SQUAWK"};
+        String values[]={c.alt+" ft",c.speed+" kt",String(c.range,1)+" NM",String(c.bearing,0)+" deg",c.hex,c.squawk};
+        for(int i=0;i<6;i++){
+            int x=2+(i%2)*79,y=50+(i/2)*21;
+            skyCanvas.fillRect(x,y,77,20,MDZ_SKY_PANEL);
+            txt(x+3,y+1,labels[i],MDZ_SKY_MUTED,MDZ_SKY_PANEL);
+            txt(x+3,y+11,values[i].substring(0,11),i==2?MDZ_SKY_GREEN:MDZ_SKY_WHITE,MDZ_SKY_PANEL);
+        }
+    }
+    skyCanvas.drawFastHLine(0,114,160,MDZ_SKY_GRID);
+    txt(2,118,"OK:MODE",MDZ_SKY_MUTED);
+    txt(51,118,visibleStatus.substring(0,10),visibleStatus=="LIVE"?MDZ_SKY_GREEN:MDZ_SKY_YELLOW);
+    txt(132,118,"EXIT",MDZ_SKY_MUTED);
+    skyCanvas.pushSprite(0,0);
+}
+void showScan(){
+    // Four-button wiring: LEFT=9, RIGHT=14, OK=11, EXIT=12.
+    skyCanvas.setColorDepth(16);
+    if(!skyCanvas.createSprite(160,128)){displayTextLine("SkyScan: no memory",true);return;}
+    bool detail=false;
+    receiveSnapshot();
+    if(!hasSnapshot || (int32_t)(millis()-nextFetch)>=0)startFetch();
+    if(fetchState.load()==1 && !hasSnapshot)visibleStatus="LOADING";
+    render(detail);
+    bool left=digitalRead(9)==LOW,right=digitalRead(14)==LOW,sel=digitalRead(11)==LOW;
+    bool exitWas=digitalRead(12)==LOW;
+    uint32_t lastInput=millis();
+    for(;;){
+        bool l=digitalRead(9)==LOW,r=digitalRead(14)==LOW,k=digitalRead(11)==LOW,e=digitalRead(12)==LOW;
+        if(e&&!exitWas)break;
+        exitWas=e;
+        bool changed=receiveSnapshot();
+        if(millis()-lastInput>=30){
+            if(k&&!sel){detail=!detail;changed=true;lastInput=millis();}
+            if(visibleCount && l&&!left){visibleSelected=(visibleSelected+visibleCount-1)%visibleCount;changed=true;lastInput=millis();}
+            if(visibleCount && r&&!right){visibleSelected=(visibleSelected+1)%visibleCount;changed=true;lastInput=millis();}
+            left=l;right=r;sel=k;
+        }
+        if(fetchState.load()==0 && (int32_t)(millis()-nextFetch)>=0){
+            startFetch();if(!hasSnapshot){visibleStatus="LOADING";changed=true;}
+        }
+        if(changed)render(detail);
+        delay(10);
+    }
+    while(digitalRead(12)==LOW)delay(10);
+    skyCanvas.deleteSprite();
     tft.fillScreen(bruceConfig.bgColor);
     AnyKeyPress=false;SelPress=false;PrevPress=false;NextPress=false;EscPress=false;DownPress=false;
 }
