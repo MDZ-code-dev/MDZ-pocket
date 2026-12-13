@@ -162,7 +162,7 @@ bool receiveSnapshot() {
     fetchState.store(0,std::memory_order_release);
     return true;
 }
-TFT_eSprite skyCanvas(&tft);
+TFT_eSprite skyCanvas(nullptr);
 void txt(int x,int y,String str,uint16_t color=MDZ_SKY_CYAN,uint16_t bg=MDZ_SKY_BG){
     skyCanvas.setTextColor(color,bg);skyCanvas.setCursor(x,y);skyCanvas.print(str);
 }
@@ -221,7 +221,7 @@ void render(bool detail){
     txt(2,118,"OK:MODE",MDZ_SKY_MUTED);
     txt(51,118,visibleStatus.substring(0,10),visibleStatus=="LIVE"?MDZ_SKY_GREEN:MDZ_SKY_YELLOW);
     txt(132,118,"EXIT",MDZ_SKY_MUTED);
-    skyCanvas.pushSprite(0,0);
+    tft.pushImage(0, 0, 160, 128, static_cast<uint16_t *>(skyCanvas.getPointer()));
 }
 void showScan(){
     // Four-button wiring: LEFT=9, RIGHT=14, OK=11, EXIT=12.
