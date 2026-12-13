@@ -69,11 +69,13 @@ bool fetchContacts() {
     HTTPClient http;
     String url = "https://api.adsb.lol/v2/lat/" + String(MDZ_SKYSCAN_LAT, 4) + "/lon/" +
                  String(MDZ_SKYSCAN_LON, 4) + "/dist/" + String(MDZ_SKYSCAN_RADIUS_NM);
-    http.setConnectTimeout(5000);
-    http.setTimeout(6000);
+    http.setConnectTimeout(15000);
+    client.setHandshakeTimeout(20);
+    http.setTimeout(15000);
     http.useHTTP10(false);
     http.addHeader("Accept-Encoding", "identity");
     if (!http.begin(client, url)) {
+        retryInterval=15000UL;
         statusText="Connection error";
         return false;
     }
@@ -82,6 +84,8 @@ bool fetchContacts() {
     Serial.printf("SkyScan HTTP status: %d\n", status);
     if (status != HTTP_CODE_OK) {
         http.end();
+        retryInterval=15000UL;
+        Serial.printf("SkyScan transport: %s, WiFi RSSI: %d, free heap: %u\n", HTTPClient::errorToString(status).c_str(), WiFi.RSSI(), (unsigned)ESP.getFreeHeap());
         statusText="HTTP "+String(status);
         return false;
     }
@@ -98,13 +102,14 @@ bool fetchContacts() {
     http.end();
     if (error) {
         Serial.printf("SkyScan JSON error: %s\n", error.c_str());
+        retryInterval=15000UL;
         statusText="Invalid data";
         return false;
     }
 
 
     JsonArrayConst aircraft=response["ac"].as<JsonArrayConst>();
-    if(aircraft.isNull()){statusText="Invalid response";return false;}
+    if(aircraft.isNull()){retryInterval=15000UL;statusText="Invalid response";return false;}
     count=0;
     for(JsonVariantConst item:aircraft){
         if(item["lat"].isNull() || item["lon"].isNull()) continue;
@@ -143,7 +148,7 @@ void fetchTask(void *) {
 void startFetch() {
     if(fetchState.load(std::memory_order_acquire)!=0) return;
     fetchState.store(1,std::memory_order_release);
-    if(xTaskCreate(fetchTask,"sky-net",12288,nullptr,1,nullptr)!=pdPASS){
+    if(xTaskCreate(fetchTask,"sky-net",24576,nullptr,1,nullptr)!=pdPASS){
         fetchState.store(0,std::memory_order_release);
         visibleStatus="NO MEMORY";
         nextFetch=millis()+10000;
@@ -158,7 +163,8 @@ bool receiveSnapshot() {
         if(oldHex.length() && oldHex==visible[i].hex) visibleSelected=i;
     }
     visibleStatus=statusText; hasSnapshot=true;
-    nextFetch=lastRequest+retryInterval;
+    nextFetch=millis()+retryInterval;
+    lastRequest=millis();
     fetchState.store(0,std::memory_order_release);
     return true;
 }
