@@ -233,12 +233,18 @@ void showScan(){
     if(fetchState.load()==1 && !hasSnapshot)visibleStatus="LOADING";
     render(detail);
     bool left=digitalRead(9)==LOW,right=digitalRead(14)==LOW,sel=digitalRead(11)==LOW;
-    bool exitWas=digitalRead(12)==LOW;
+    EscPress=false;
+    uint32_t okSince=0;
+    bool okArmed=!sel;
     uint32_t lastInput=millis();
     for(;;){
         bool l=digitalRead(9)==LOW,r=digitalRead(14)==LOW,k=digitalRead(11)==LOW,e=digitalRead(12)==LOW;
-        if(e&&!exitWas)break;
-        exitWas=e;
+        if(e || EscPress){Serial.println("SkyScan EXIT");break;}
+        if(!k){okArmed=true;okSince=0;}
+        else if(okArmed){
+            if(!okSince)okSince=millis();
+            if(millis()-okSince>=800){Serial.println("SkyScan long OK EXIT");break;}
+        }
         bool changed=receiveSnapshot();
         if(millis()-lastInput>=30){
             if(k&&!sel){detail=!detail;changed=true;lastInput=millis();}
@@ -252,7 +258,8 @@ void showScan(){
         if(changed)render(detail);
         delay(10);
     }
-    while(digitalRead(12)==LOW)delay(10);
+    const uint32_t releasedAt=millis();
+    while((digitalRead(12)==LOW || digitalRead(11)==LOW) && millis()-releasedAt<1500)delay(10);
     skyCanvas.deleteSprite();
     tft.fillScreen(bruceConfig.bgColor);
     AnyKeyPress=false;SelPress=false;PrevPress=false;NextPress=false;EscPress=false;DownPress=false;
