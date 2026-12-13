@@ -56,7 +56,7 @@ def main() -> None:
     # Match the proven Black Tab diagnostic's complete address setup.
     replace_once(board_ini, "-DTFT_RGB_ORDER=TFT_BGR", "-DTFT_RGB_ORDER=TFT_RGB")
     replace_once(board_ini, "-DSPI_FREQUENCY=1000000 ; MDZ prototype display wiring",
-                 "-DSPI_FREQUENCY=500000 ; MDZ prototype display wiring")
+                 "-DSPI_FREQUENCY=4000000 ; MDZ prototype display wiring")
     init = source / "lib/TFT_eSPI/TFT_Drivers/ST7735_Init.h"
     replace_once(init, "120,            //     500 ms delay",
                  "255,            //     500 ms delay")
