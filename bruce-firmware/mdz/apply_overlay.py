@@ -129,29 +129,119 @@ def main() -> None:
     ); // will draw outside the screen on non touch devices
 }'''
     new_splash = '''void boot_screen() {
-    const int cx = tftWidth / 2;
-    const int cy = tftHeight * 2 / 3;
-    const int radius = min(tftWidth, tftHeight) / 4;
-    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
     tft.fillScreen(bruceConfig.bgColor);
+    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
     tft.setTextSize(FM);
-    tft.drawCentreString("MDZ POCKET", cx, 10, 1);
+    tft.drawCentreString("MDZ POCKET", tftWidth / 2, 8, 1);
     tft.setTextSize(FP);
-    tft.drawCentreString("BRUCE FIRMWARE", cx, 25, 1);
-    for (int sweep = 0; sweep < 12; ++sweep) {
-        tft.fillRect(0, 42, tftWidth, tftHeight - 42, bruceConfig.bgColor);
-        tft.drawCircle(cx, cy, radius, bruceConfig.secColor);
-        tft.drawCircle(cx, cy, radius * 2 / 3, bruceConfig.secColor);
-        tft.drawCircle(cx, cy, radius / 3, bruceConfig.secColor);
-        const float angle = (sweep * 30 - 90) * 0.0174532925f;
-        const int x = cx + cosf(angle) * radius;
-        const int y = cy + sinf(angle) * radius;
-        tft.drawLine(cx, cy, x, y, bruceConfig.priColor);
-        tft.fillCircle(cx, cy, 2, bruceConfig.priColor);
-        delay(35);
+    tft.drawCentreString("F/A-18 HORNET", tftWidth / 2, 25, 1);
+}
+
+static void mdzJetFrame(int x, int y, int scale) {
+    // Original 33 x 29 pixel-art F/A-18 silhouette. Render runs, no framebuffer.
+    static const char pixels[29][34] = {
+        "................m................",
+        "................m................",
+        "...............mmm...............",
+        "...............mmm...............",
+        "...............mcm...............",
+        "..............mmcmm..............",
+        "..............mcccm..............",
+        "..............mcccm..............",
+        "..............mcccm..............",
+        ".............mmcccmm.............",
+        "............mmmcccmmm............",
+        "...........sbmmcccmmbs...........",
+        "..........sbbmmmcmmmbbs..........",
+        ".........ssbbmmmmmmmbbss.........",
+        "........ssmbbmmmmmmmbbmss........",
+        "......sssmmmmmmmmmmmmmmmsss......",
+        ".....sssmmmmbmmmmmmmbmmmmsss.....",
+        "....sssmmmmbbmmmmmmmbbmmmmsss....",
+        "...sssmmmmmbbmmmmmmmbbmmmmmsss...",
+        "..sssmmmmsmbbmmmmmmmbbmsmmmmsss..",
+        "..ssmms...bbbmmmmmmmbbm..ssmmss..",
+        "..ss.....sbbbmmmmmmmbbbs.....ss..",
+        "........ssbbbmmmmmmmbbbss........",
+        ".......sssbbmmmmmmmmmbbsss.......",
+        ".......sssbbmmmmmmmmmbssss.......",
+        ".......ssssbbbbmmmbbbmssss.......",
+        ".......ss..mbbb...bbbm..ss.......",
+        "............bbb...bbb............",
+        "................................."
+    };
+    for (int row = 0; row < 29; ++row) {
+        int col = 0;
+        while (col < 33) {
+            const char shade = pixels[row][col];
+            int end = col + 1;
+            while (end < 33 && pixels[row][end] == shade) ++end;
+            if (shade != '.') {
+                const uint16_t color = shade == 'm' ? 0xE75D :
+                    shade == 's' ? 0x8C92 : shade == 'c' ? 0x5D3B : 0x39E7;
+                const int py = y + row * scale;
+                if (py >= 39 && py < tftHeight)
+                    tft.fillRect(x + col * scale, py, (end-col)*scale,
+                                 min(scale, int(tftHeight) - py), color);
+            }
+            col = end;
+        }
     }
+}
+
+static void mdzJetAnimation() {
+    const int maxScale = max(1, min(int(tftWidth) / 33, (int(tftHeight) - 42) / 29));
+    const int finalY = 39 + (int(tftHeight) - 39 - 29 * maxScale) / 2;
+    const int frames = 12;
+    for (int frame = 0; frame < frames; ++frame) {
+        if (check(AnyKeyPress)) break;
+        const int y = finalY + (int(tftHeight) - finalY) * (frames - 1 - frame) / (frames - 1);
+        tft.fillRect(0, 39, tftWidth, tftHeight - 39, bruceConfig.bgColor);
+        mdzJetFrame((int(tftWidth) - 33 * maxScale) / 2, y, maxScale);
+        delay(48);
+    }
+    // Hold completed illustration briefly; any key skips it.
+    for (int i = 0; i < 20 && !check(AnyKeyPress); ++i) delay(25);
+    tft.fillScreen(bruceConfig.bgColor);
 }'''
     replace_once(main_cpp, old_splash, new_splash)
+
+    # Keep user-supplied boot images, but replace the built-in shark sequence.
+    replace_once(main_cpp,
+                 "    if (bruceConfig.theme.boot_img) boot_img = 5; // override others",
+                 """    if (bruceConfig.theme.boot_img) boot_img = 5; // override others
+    if (!boot_img) {
+        mdzJetAnimation();
+        return;
+    }""")
+    replace_once(main_cpp, '''#if !defined(LITE_VERSION)
+        if (!boot_img && (millis() - i > 2200) && (millis() - i) < 2700)
+            tft.drawRect(2 * tftWidth / 3, tftHeight / 2, 2, 2, bruceConfig.priColor);
+        if (!boot_img && (millis() - i > 2700) && (millis() - i) < 2900)
+            tft.fillRect(0, 45, tftWidth, tftHeight - 45, bruceConfig.bgColor);
+        if (!boot_img && (millis() - i > 2900) && (millis() - i) < 3400)
+            tft.drawXBitmap(
+                2 * tftWidth / 3 - 30,
+                5 + tftHeight / 2,
+                bruce_small_bits,
+                bruce_small_width,
+                bruce_small_height,
+                bruceConfig.bgColor,
+                bruceConfig.priColor
+            );
+        if (!boot_img && (millis() - i > 3400) && (millis() - i) < 3600) tft.fillScreen(bruceConfig.bgColor);
+        if (!boot_img && (millis() - i > 3600))
+            tft.drawXBitmap(
+                (tftWidth - 238) / 2,
+                (tftHeight - 133) / 2,
+                bits,
+                bits_width,
+                bits_height,
+                bruceConfig.bgColor,
+                bruceConfig.priColor
+            );
+#endif''',
+                 "        // Built-in animation is handled by mdzJetAnimation above.")
 
     # Apply the Stealth palette after the saved theme is read. This is a
     # runtime default only: do not erase configuration or modify pin settings.
