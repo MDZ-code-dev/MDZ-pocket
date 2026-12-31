@@ -35,6 +35,13 @@ def main() -> None:
     if missing:
         raise SystemExit("Upstream Bruce source is incomplete: " + ", ".join(missing))
 
+    # ESP8266SAM 1.1.1 uses yield(void). Rename the definition along with
+    # the calls, keeping compatibility with earlier yield() releases.
+    replace_once(source / "patch_library_conflicts.py",
+                 r"static void yield\(\)", r"static void yield\((?:void)?\)")
+    replace_once(source / "patch_library_conflicts.py",
+                 "static void sam_yield()", "static void sam_yield(void)")
+
     # N8 flash is 8 MB. Keep the original 16 MB build table out of this target.
     board_ini = source / "boards/esp32-s3-st7735/esp32-s3-st7735.ini"
     replace_once(board_ini, "board_build.partitions = custom_16Mb.csv",
