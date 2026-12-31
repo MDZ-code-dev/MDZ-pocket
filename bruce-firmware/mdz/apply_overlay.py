@@ -150,9 +150,13 @@ def install_mdz_icons(source, menu_source):
     replace_once(menu_source, "MainMenu::MainMenu() {",
                  "\n".join(arrays)+"\nstatic const unsigned char *const mdzBadges[] = {"+
                  table+"};\n\nMainMenu::MainMenu() {")
-    replace_once(menu_source, "[](void *menuItem, bool shouldRender)",
-                 "[i](void *menuItem, bool shouldRender)")
-    replace_once(menu_source, "obj->draw(scale);", "obj->draw(scale, mdzBadges[i]);")
+    replace_once(iface, "    virtual ~MenuItemInterface() = default;",
+                 "    const unsigned char *mdzBadge = nullptr;\n    virtual ~MenuItemInterface() = default;")
+    replace_once(menu_source, "    _totalItems = _menuItems.size();",
+                 """    _totalItems = _menuItems.size();
+    for (int slot = 0; slot < _totalItems; ++slot)
+        _menuItems[slot]->mdzBadge = mdzBadges[slot];""")
+    replace_once(menu_source, "obj->draw(scale);", "obj->draw(scale, obj->mdzBadge);")
 
 
 def main() -> None:
