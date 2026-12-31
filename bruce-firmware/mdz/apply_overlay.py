@@ -14,6 +14,147 @@ def replace_once(path: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
 
+
+def install_mdz_icons(source, menu_source):
+    """Compile original 32px MDZ badges into horizontal spans in flash."""
+    import re
+    from math import hypot
+    iface = source / "include/MenuItemInterface.h"
+    # Keep upstream positioning, external image themes, captions and arrows.
+    replace_once(iface, "void draw(float scale = 1) {",
+                 "void draw(float scale = 1, const unsigned char *badge = nullptr) {")
+    replace_once(iface, "            drawIcon(scale);", """            if (badge) {
+                const int px = iconAreaW >= 64 ? 2 : 1;
+                const uint16_t ink[] = {0x2945, 0x632C, 0xA514, 0xE75D, 0xFFFF};
+                while (*badge != 255) {
+                    tft.fillRect(iconCenterX + (int(badge[0])-16)*px,
+                                 iconCenterY + (int(badge[1])-16)*px,
+                                 badge[2]*px, px, ink[badge[3]]);
+                    badge += 4;
+                }
+            } else drawIcon(scale);""")
+    # Names refer to menu objects, independent of translated labels or hidden items.
+    code = menu_source.read_text(encoding="utf-8")
+    listing = code.split("_menuItems = {", 1)[1].split("};", 1)[0]
+    names = re.findall(r"&(\w+)Menu,", listing)
+    arrays = []
+    for name in names:
+        pixels = {}
+        def box(x, y, w, h, c=3):
+            for j in range(y, y+h):
+                for i in range(x, x+w):
+                    pixels[i,j] = c
+        def path(*pts, c=3, w=2):
+            for (x,y),(u,v) in zip(pts,pts[1:]):
+                n = max(abs(u-x), abs(v-y), 1)
+                for a in range(n+1):
+                    box(round(x+(u-x)*a/n), round(y+(v-y)*a/n), w, w, c)
+        def ring(x,y,r,c=3,w=2):
+            for i in range(x-r,x+r+1):
+                for j in range(y-r,y+r+1):
+                    if r-w+.5 <= hypot(i-x,j-y) < r+.5:
+                        box(i,j,1,1,c)
+        # Chamfered shell, split highlights and three diagonal cuts.
+        for j in range(32):
+            d = max(0, 7-j, j-24)
+            box(d,j,32-2*d,1,0)
+        path((0,16),(0,7),(7,0),(24,0),(31,7),(31,16),c=1,w=1)
+        path((0,17),(0,24),(7,31),(24,31),(31,24),(31,17),c=1,w=1)
+        path((0,11),(0,7),(7,0),(13,0),c=3,w=1)
+        path((31,19),(31,24),(24,31),(20,31),c=2,w=1)
+        for i in range(3):
+            path((10+4*i,30),(12+4*i,27),c=2+i)
+        if name == "wifi":
+            for k in range(3):
+                path((4+3*k,12+4*k),(9+3*k,7+4*k),(21-3*k,7+4*k),(26-3*k,12+4*k),c=4-k)
+            box(14,22,4,3,4)
+        elif name == "ble":
+            path((9,10),(21,20),(15,25),(15,5),(21,10),(9,20))
+            box(6,14,3,3,2); box(24,14,3,3,2)
+        elif name == "ethernet":
+            path((6,8),(24,8),(24,19),(20,19),(20,22),(10,22),(10,19),(6,19),(6,8))
+            for i in range(10,22,3): box(i,11,2,5,2)
+        elif name == "rf":
+            for i,h in enumerate([2,5,3,8,10,4,6,3,1]):
+                box(3+3*i,15-h,2,2*h+1,4 if i in (3,4) else 2)
+        elif name == "rfid":
+            path((5,10),(18,10),(18,22),(5,22),(5,10))
+            box(8,13,4,4,2); box(8,19,7,1,4)
+            for i in (0,4): path((21+i,11-i//2),(23+i,14-i//2),(23+i,18+i//2),(21+i,21+i//2),c=3-i//4)
+        elif name == "ir":
+            path((6,19),(13,12),(19,18),(12,25),(6,19))
+            box(11,18,3,3,4)
+            for i in (0,4): path((16+i,9-i),(19+i,9-i),(22+i,12-i),(22+i,15-i),c=3-i//4)
+        elif name == "fm":
+            path((7,12),(20,5),c=2)
+            path((5,12),(25,12),(25,23),(5,23),(5,12))
+            ring(11,18,3); box(17,16,6,2,2); box(17,20,4,1,4)
+        elif name == "file":
+            path((5,21),(5,8),(12,8),(15,11),(24,11),(24,14),c=2)
+            for j in range(9): box(9-j//3,14+j,19,1,4 if j<2 else 3)
+            box(10,19,6,2,1)
+        elif name == "gps":
+            ring(15,15,8); ring(15,15,2,4,3)
+            for i in (4,21): box(i,14,6,3,2); box(14,i,3,6,2)
+        elif name == "mdzSkyScan":
+            for j,h in enumerate([0,1,1,1,1,2,2,3,4,5,7,9,10,10,6,3,2,3,4,5,5]):
+                box(15-h,5+j,2*h+2,1,2 if j>13 else 3)
+            box(15,6,2,16,4); box(15,10,2,4,1)
+            for x in (11,19): box(x,21,2,4,4)
+        elif name == "nrf24":
+            for i in (10,15,20):
+                box(i,5,2,21,2); box(5,i,21,2,2)
+            box(8,8,16,16); box(10,10,12,12,0)
+            path((12,18),(12,12),(18,18),(18,12),c=4)
+        elif name == "scripts":
+            path((10,10),(5,15),(10,20)); path((20,10),(25,15),(20,20))
+            path((13,23),(17,7),c=2)
+        elif name == "apps":
+            for x,y in [(7,8),(7,17),(16,17)]: box(x,y,7,7,3)
+            path((20,5),(24,9),(20,13),(16,9),(20,5),c=4)
+        elif name == "lora":
+            path((10,24),(15,11),(20,24)); box(12,20,7,2,2)
+            for x,s in [(10,-1),(20,1)]:
+                for i in (0,4): path((x+s*i,7-i//2),(x+s*(i+2),11),(x+s*i,15+i//2),c=3-i//4)
+            box(14,9,4,4,4)
+        elif name == "clock":
+            ring(15,15,10,2); path((15,8),(15,15),(20,18),c=4)
+            box(14,14,4,4)
+        elif name == "connect":
+            path((12,13),(18,7),(23,7),(26,10),(26,14),(20,20),c=2)
+            path((18,17),(12,23),(7,23),(4,20),(4,16),(10,10))
+            path((11,19),(19,11),c=4)
+        elif name == "others":
+            path((5,12),(10,12),(13,15),(25,15),(25,23),(5,23),(5,12))
+            for x in (9,14,19): box(x,18,3,2,4)
+            box(14,7,9,2,2); box(17,4,3,8,2)
+        elif name == "config":
+            for x,y in [(10,8),(20,15),(13,22)]:
+                box(5,y,21,2,2); box(x-2,y-2,6,6,4); box(x,y,2,2,0)
+        else:
+            raise ValueError("Missing MDZ badge for "+name)
+        assert all(0<=x<32 and 0<=y<32 and 0<=c<=4 for (x,y),c in pixels.items())
+        spans = []
+        for y in range(32):
+            x = 0
+            while x < 32:
+                start = x
+                c = pixels.get((x,y))
+                while x < 32 and pixels.get((x,y)) == c:
+                    x += 1
+                if c is not None: spans.extend([start,y,x-start,c])
+        arrays.append("static const unsigned char mdz_"+name+"[] = {"+
+                      ",".join(map(str,spans))+",255};")
+    # Mirror build guards so optional menus never change icon assignment.
+    table = re.sub(r"&(\w+)Menu,", r"mdz_\1,", listing)
+    replace_once(menu_source, "MainMenu::MainMenu() {",
+                 "\n".join(arrays)+"\nstatic const unsigned char *const mdzBadges[] = {"+
+                 table+"};\n\nMainMenu::MainMenu() {")
+    replace_once(menu_source, "[](void *menuItem, bool shouldRender)",
+                 "[i](void *menuItem, bool shouldRender)")
+    replace_once(menu_source, "obj->draw(scale);", "obj->draw(scale, mdzBadges[i]);")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", type=Path, required=True)
@@ -278,7 +419,7 @@ static void mdzJetAnimation() {
     bruceConfig.theme.border = true; // retain familiar screen boundaries
     tft.fillScreen(bruceConfig.bgColor);""")
 
-    # Maintain Bruce's menu navigation, icons, and callbacks; only change drawing.
+    # Maintain Bruce's menu navigation and callbacks; only change drawing.
     display = source / "src/core/display.cpp"
     replace_once(display,
                  "        tft.drawRoundRect(0, 0, tftWidth, tftHeight, 5, bruceConfig.priColor); // VHNF-alt",
@@ -307,6 +448,7 @@ static void mdzJetAnimation() {
     # Clear the main menu on each icon update to avoid remnants of the last icon.
     replace_once(menu_source, "                     drawMainBorder(false);",
                  "                     drawMainBorder(true);")
+    install_mdz_icons(source, menu_source)
     # Matching cold-silver palette for SkyScan; aircraft data and controls unchanged.
     scan = skyscan_dir / "mdz_skyscan.cpp"
     replace_once(scan,
